@@ -2,20 +2,22 @@
 # Simon dice, Dinosaurio y Snake
 #Se usó apoyo de IA para ciertas partes del código y corrección de errores
 
-# Librerías
+# ---------------------- LIBRERIAS ---------------------------------
+# Pin: entradas y salidas digitales; PWM: buzzer y brillo; SPI: pantalla; ADC: pot.
 from machine import Pin, PWM, SPI, ADC
 from time import sleep_ms as _sleep_ms, ticks_ms, ticks_diff
 from arcade_web import ArcadeWeb
 import random
 from st7735s import ST7735S
 
-# Porción WiFi
+# El mismo secrets.py del DO11. Sin red, la arcade sigue funcionando.
 try:
     from secrets import WIFI_SSID, WIFI_PASSWORD
 except ImportError:
     WIFI_SSID = None
     WIFI_PASSWORD = None
 
+# El servidor se crea al final, cuando ya conocemos los records guardados.
 web = None
 
 
@@ -25,14 +27,15 @@ def sleep_ms(ms):
     while True:
         if web is not None:
             web.service()
+        # Restamos el tiempo que ya paso, incluyendo la atencion de la red.
         resto = ms - ticks_diff(ticks_ms(), inicio)
         if resto <= 0:
             return
         _sleep_ms(min(5, resto))
 
 
-
 # ---------------------- CONFIGURACION ------------------------------
+# El indice de cada LED coincide con el indice de su boton (amarillo, azul, rojo, blanco).
 PINES_LED = [10, 11, 12, 13]
 PINES_BTN = [2, 3, 6, 7]        # botones compartidos por los tres juegos y el menu
 BOTON_ENTER = 0                 # indice del boton que hace de ENTER (0 = GP2)
@@ -47,22 +50,21 @@ DEBUG_MENU = True               # False para ocultar diagnostico en Thonny
 MARGEN_POT = 1500               # evita que el menu "tiemble" entre opciones
 
 
-
 # Viborita: botones compartidos, en orden arriba, derecha, izquierda, abajo.
-
+# Posicion de cada direccion en PINES_BTN. El mismo numero es el
+# LED que se prende (0 = amarillo, 1 = azul, 2 = rojo, 3 = blanco).
 BTN_ARRIBA = 0                  # GP2 -> LED amarillo
 BTN_DERECHA = 1                 # GP3 -> LED azul
 BTN_IZQUIERDA = 2               # GP6 -> LED rojo
 BTN_ABAJO = 3                   # GP7 -> LED blanco
 COLUMNAS = 10                   # tablero de 10 x 19 celdas de 8 px
-FILAS = 19                      
+FILAS = 19                      # (la fila de arriba es el marcador)
 PAREDES_MATAN = False           # False = la viborita sale por el lado contrario
 CRECE_POR_MANZANA = 2           # cuadritos que crece con cada manzana
 VEL_INICIAL_MS = 350            # tiempo entre movimientos al empezar
 VEL_MIN_MS = 120                # tiempo minimo entre movimientos
 VEL_PASO_MS = 10                # cuanto se acelera con cada manzana
 ARCHIVO_RECORD_VIBORITA = 'record_viborita.txt'
-
 
 
 # Dino
@@ -86,27 +88,27 @@ DINO_CUADRO_MS = 30             # duracion de cada cuadro (unos 33 por segundo)
 ARCHIVO_RECORD_DINO = 'record_dino.txt'
 
 
-
-# Brillo FIJO de la pantalla 
+# Brillo FIJO de la pantalla (se ajusta una sola vez al encender).
 PIN_TFT_BLK = 22                # pin conectado a BLK; None si BLK va a 3V3
 BRILLO_PORCENTAJE = 50          # 0 a 100: baja este numero para menos brillo
 FACTOR_COLOR = 1.0              # 1.0 = colores normales; 0.6 = colores mas tenues
 
 
-
-# SPI0 y TFT
+# SPI0 y TFT: mismos pines que el proyecto DO11 adaptado.
 PIN_TFT_SCK = 18
 PIN_TFT_MOSI = 19
 PIN_TFT_CS = 17
 PIN_TFT_RES = 20
 PIN_TFT_DC = 21
+
+
+# Ajustes heredados del driver usado en el DO11.
+# Si la imagen aparece corrida o los colores incorrectos,
+# ajustar estas variables segun tu modulo.
 TFT_X_OFFSET = 26
 TFT_Y_OFFSET = 1
 TFT_BGR = True
 TFT_INVERT = True
-
-
-
 
 
 def atenuar(color, factor):
@@ -117,17 +119,11 @@ def atenuar(color, factor):
     return (r << 11) | (g << 5) | b
 
 
-
-
-
 def color(c):
     """Atenua el color y voltea sus 2 bytes, que es como lo espera la
     pantalla. Asi mostrar() puede mandar la imagen sin convertirla."""
     c = atenuar(c, FACTOR_COLOR)
     return ((c & 0xFF) << 8) | (c >> 8)
-
-
-
 
 
 # RGB565: colores elegidos para dar contraste.
@@ -145,8 +141,8 @@ GRIS = color(0x7BEF)
 COLOR_MANZANA = color(0x5FE0)
 
 
-
 # ---------------------- HARDWARE -----------------------------------
+# SPI envia los datos de la imagen a la TFT. Los pines CS, DC y RES son de control.
 spi = SPI(0, baudrate=20_000_000, polarity=0, phase=0,
           sck=Pin(PIN_TFT_SCK), mosi=Pin(PIN_TFT_MOSI))
 tft = ST7735S(spi=spi,
@@ -158,14 +154,15 @@ tft = ST7735S(spi=spi,
               bgr=TFT_BGR,
               invert=TFT_INVERT)
 leds = [Pin(p, Pin.OUT) for p in PINES_LED]
+# PULL_UP: sin presionar se lee 1; al conectar el boton a GND se lee 0.
 botones = [Pin(p, Pin.IN, Pin.PULL_UP) for p in PINES_BTN]
 # Los tres juegos comparten los mismos objetos Pin.
 boton_saltar = botones[BTN_ARRIBA]     # GP2: el dino salta
 boton_agachar = botones[BTN_ABAJO]     # GP7: el dino se agacha
 buzzer = PWM(Pin(PIN_BUZZER))
 buzzer.duty_u16(0)
+# read_u16 convierte el voltaje del pot en un numero de 0 a 65535.
 pot = ADC(Pin(PIN_POT))
-
 
 
 # Luz de fondo con brillo fijo (se configura una sola vez).
@@ -175,12 +172,12 @@ if PIN_TFT_BLK is not None:
     luz_fondo.duty_u16(int(65535 * BRILLO_PORCENTAJE / 100))
 
 
-
 # ---------------------- TFT ----------------------------------------
 def mostrar():
     """Manda la imagen completa a la pantalla de un solo jalon.
-    Reemplaza a mostrar(), que volteaba los bytes pixel por pixel en Python
+    Evita la conversion de bytes pixel por pixel en Python
     y tardaba mucho (por eso el dino se veia lento)."""
+    # Definimos la ventana de escritura y mandamos todo el framebuffer por SPI.
     xs, ys = tft.x_offset, tft.y_offset
     xe, ye = xs + tft.WIDTH - 1, ys + tft.HEIGHT - 1
     tft._command(0x2A, bytes((xs >> 8, xs & 255, xe >> 8, xe & 255)))
@@ -190,9 +187,6 @@ def mostrar():
     tft.dc.value(1)
     spi.write(tft.buffer)
     tft.cs.value(1)
-
-
-
 
 
 def dividir_linea(texto, ancho=10):
@@ -213,9 +207,6 @@ def dividir_linea(texto, ancho=10):
     return lineas
 
 
-
-
-
 def pantalla(l1='', l2='', l3='', l4=''):
     """Escribe hasta 4 mensajes, ajustados a la TFT de 80x160."""
     tft.fill(NEGRO)
@@ -232,29 +223,21 @@ def pantalla(l1='', l2='', l3='', l4=''):
     mostrar()
 
 
-
 # ---------------------- SONIDO Y LEDS ------------------------------
 def tono(frecuencia):
+    # La frecuencia determina la nota; el duty indica cuanto tiempo esta activa la senal.
     buzzer.freq(frecuencia)
     buzzer.duty_u16(int(65535 * VOLUMEN_BUZZER / 100))
 
 
-
-
-
 def silencio():
+    # Duty de 0: el buzzer deja de recibir pulsos.
     buzzer.duty_u16(0)
-
-
-
 
 
 def apagar_leds():
     for led in leds:
         led.off()
-
-
-
 
 
 def sonido_acierto():
@@ -263,18 +246,12 @@ def sonido_acierto():
     silencio()
 
 
-
-
-
 def sonido_error():
     tono(260)
     sleep_ms(400)
     tono(200)
     sleep_ms(600)
     silencio()
-
-
-
 
 
 def animacion_victoria():
@@ -289,7 +266,6 @@ def animacion_victoria():
     silencio()
 
 
-
 # ---------------------- RECORD ------------------------------------
 # El archivo guarda UN numero: el total de niveles superados en una partida
 # (etapa 1 nivel 7 = 7, etapa 2 nivel 1 = 8, etc.).
@@ -301,15 +277,10 @@ def leer_record(archivo=ARCHIVO_RECORD):
         return 0
 
 
-
-
-
+# Se escribe solo cuando se supera una marca. El archivo permanece al apagar la Pico.
 def guardar_record(valor, archivo=ARCHIVO_RECORD):
     with open(archivo, 'w') as f:
         f.write(str(valor))
-
-
-
 
 
 def texto_progreso(total):
@@ -321,15 +292,11 @@ def texto_progreso(total):
     return 'E%d N%d' % (etapa, nivel)
 
 
-
 # ---------------------- JUEGO SIMON DICE ---------------------------
 def pasos_por_nivel(etapa):
     """Cuantos pasos nuevos se agregan en cada nivel: igual al numero de etapa
     (etapa 1 = 1 paso, etapa 2 = 2 pasos, etapa 3 = 3 pasos, ...)."""
     return etapa
-
-
-
 
 
 def duracion_nivel(etapa, nivel):
@@ -341,14 +308,12 @@ def duracion_nivel(etapa, nivel):
     return max(piso, inicio - (nivel - 1) * 20)
 
 
-
-
-
 def mostrar_patron(patron, etapa, nivel):
     pantalla('SIMON DICE', 'Etapa %d' % etapa,
              'Niv %d/%d' % (nivel, NIVELES_POR_ETAPA), 'Observa...')
     t = duracion_nivel(etapa, nivel)
     sleep_ms(700)
+    # Cada numero del patron es el indice de un LED y de su tono correspondiente.
     for i in patron:
         leds[i].on()
         tono(TONOS[i])
@@ -358,19 +323,18 @@ def mostrar_patron(patron, etapa, nivel):
         sleep_ms(t // 3)
 
 
-
-
-
 def leer_boton(timeout_ms):
     """Espera un boton con antirrebote; None al expirar."""
     inicio = ticks_ms()
     while ticks_diff(ticks_ms(), inicio) < timeout_ms:
         for i, b in enumerate(botones):
             if b.value() == 0:
+                # Antirrebote: comprobamos que el boton siga pulsado despues de 30 ms.
                 sleep_ms(30)
                 if b.value() == 0:
                     leds[i].on()
                     tono(TONOS[i])
+                    # Esperamos que se suelte para no contar la misma pulsacion dos veces.
                     while b.value() == 0:
                         sleep_ms(10)
                     sleep_ms(30)
@@ -381,10 +345,8 @@ def leer_boton(timeout_ms):
     return None
 
 
-
-
-
 def turno_jugador(patron, etapa, nivel):
+    # Comparamos cada pulsacion del jugador con el paso que toca del patron.
     for paso, esperado in enumerate(patron):
         pantalla('SIMON DICE', 'Etapa %d' % etapa,
                  'Niv %d/%d' % (nivel, NIVELES_POR_ETAPA),
@@ -392,9 +354,6 @@ def turno_jugador(patron, etapa, nivel):
         if leer_boton(TIEMPO_RESPUESTA_MS) != esperado:
             return False
     return True
-
-
-
 
 
 def anunciar_etapa(etapa_superada):
@@ -406,9 +365,6 @@ def anunciar_etapa(etapa_superada):
     sleep_ms(1000)
 
 
-
-
-
 def jugar_simon():
     record = leer_record()
     etapa = 1
@@ -416,10 +372,8 @@ def jugar_simon():
     perdio = False
 
 
-
     pantalla('SIMON DICE', 'Preparate', 'Rec ' + texto_progreso(record))
     sleep_ms(1500)
-
 
 
     while not perdio:                       # una vuelta = una etapa
@@ -432,6 +386,7 @@ def jugar_simon():
                 perdio = True
                 break
             total += 1
+            # Actualiza los niveles superados que se muestran en vivo en la pagina.
             web.update_score(total)
             pantalla('SIMON DICE', 'Etapa %d' % etapa,
                      'Niv %d/%d' % (nivel, NIVELES_POR_ETAPA), 'Bien!')
@@ -442,7 +397,6 @@ def jugar_simon():
             etapa += 1
 
 
-
     nivel_en_etapa = total - (etapa - 1) * NIVELES_POR_ETAPA
     mejor = max(record, total)
     pantalla('GAME OVER', 'Etapa %d' % etapa, 'Niv: %d' % nivel_en_etapa,
@@ -450,15 +404,14 @@ def jugar_simon():
     sonido_error()
 
 
-
     if total > record:
         guardar_record(total)
         print('Nuevo record!')
     print('Simon dice -> etapa %d, nivel superado: %d | total: %d | record: %s'
           % (etapa, nivel_en_etapa, total, texto_progreso(mejor)))
+    # Al terminar se registra una partida, su puntuacion y el promedio para la web.
     web.finish('Simon', total)
     sleep_ms(2500)
-
 
 
 # ---------------------- JUEGO VIBORITA -----------------------------
@@ -469,10 +422,8 @@ DIRECCIONES = {
     BTN_IZQUIERDA: (-1, 0),
     BTN_ABAJO: (0, 1),
 }
+# Diccionario inverso: dada una direccion sabemos que LED encender.
 LED_DE_DIRECCION = {v: k for k, v in DIRECCIONES.items()}
-
-
-
 
 
 def nueva_manzana(cuerpo):
@@ -481,9 +432,6 @@ def nueva_manzana(cuerpo):
         celda = (random.randint(0, COLUMNAS - 1), random.randint(0, FILAS - 1))
         if celda not in cuerpo:
             return celda
-
-
-
 
 
 def dibujar_viborita(cuerpo, manzana, puntos):
@@ -499,16 +447,13 @@ def dibujar_viborita(cuerpo, manzana, puntos):
     mostrar()
 
 
-
-
-
 def jugar_viborita():
     record = leer_record(ARCHIVO_RECORD_VIBORITA)
     pantalla('VIBORITA', 'Preparate', 'Rec %d' % record)
     sleep_ms(1500)
 
 
-
+    # La viborita comienza en el centro del tablero con tres segmentos.
     cx, cy = COLUMNAS // 2, FILAS // 2
     cuerpo = [(cx, cy), (cx - 1, cy), (cx - 2, cy)]   # la cabeza va primero
     dx, dy = 1, 0                                     # empieza hacia la derecha
@@ -518,12 +463,10 @@ def jugar_viborita():
     gano = False
 
 
-
     while True:
         dibujar_viborita(cuerpo, manzana, puntos)
         apagar_leds()
         leds[LED_DE_DIRECCION[(dx, dy)]].on()         # prende el LED de la direccion
-
 
 
         # Espera el tiempo del turno leyendo los botones de la viborita
@@ -539,12 +482,12 @@ def jugar_viborita():
         dx, dy = nuevo
 
 
-
         # Mueve la cabeza.
         nx, ny = cuerpo[0][0] + dx, cuerpo[0][1] + dy
         if PAREDES_MATAN:
             if nx < 0 or nx >= COLUMNAS or ny < 0 or ny >= FILAS:
                 break
+        # Con modulo, al salir por un lado aparece en el lado contrario.
         else:
             nx %= COLUMNAS
             ny %= FILAS
@@ -561,6 +504,7 @@ def jugar_viborita():
             cuerpo.pop()
         if come:
             puntos += 1
+            # La web recibe los puntos acumulados cada vez que come una manzana.
             web.update_score(puntos)
             tono(1175)
             sleep_ms(50)
@@ -569,7 +513,6 @@ def jugar_viborita():
                 gano = True
                 break
             manzana = nueva_manzana(cuerpo)
-
 
 
     apagar_leds()
@@ -584,9 +527,9 @@ def jugar_viborita():
         guardar_record(puntos, ARCHIVO_RECORD_VIBORITA)
         print('Nuevo record!')
     print('Viborita -> manzanas: %d | record: %d' % (puntos, mejor))
+    # Guarda la partida una sola vez, tanto si gana como si pierde.
     web.finish('Viborita', puntos)
     sleep_ms(2500)
-
 
 
 # ---------------------- JUEGO DINO ---------------------------------
@@ -603,16 +546,10 @@ PAJARO_ALTO = 16                # (12 px) choca, el agachado (7 px) pasa abajo
 PAJARO_PUNTOS = 2
 
 
-
-
-
 # El driver st7735s.py solo tiene fill, fill_rect, text y show (no tiene
 # pixel ni hline), asi que todo se dibuja con fill_rect.
 def rect(x, y, w, h, c):
     tft.fill_rect(x, y, w, h, c)
-
-
-
 
 
 def dibujar_dino(x, base, paso, agachado=False):
@@ -636,17 +573,11 @@ def dibujar_dino(x, base, paso, agachado=False):
     rect(x + 5, y0 + 9, 2, largo2, VERDE)
 
 
-
-
-
 def dibujar_cactus(x, ancho, alto, suelo=DINO_SUELO):
     rect(x, suelo - alto, ancho, alto, AMARILLO)
     if alto >= 14:                                 # el cactus alto lleva brazos
         rect(x - 2, suelo - alto + 4, 2, 4, AMARILLO)
         rect(x + ancho, suelo - alto + 6, 2, 4, AMARILLO)
-
-
-
 
 
 def dibujar_pajaro(x, y, aleteo):
@@ -659,9 +590,6 @@ def dibujar_pajaro(x, y, aleteo):
         rect(x + 4, y + 6, 3, 2, CIAN)             # alas abajo
 
 
-
-
-
 def esperar_boton(boton):
     """Espera a que se pulse y se suelte un boton."""
     while boton.value() == 1:
@@ -669,9 +597,6 @@ def esperar_boton(boton):
     while boton.value() == 0:
         sleep_ms(10)
     sleep_ms(150)
-
-
-
 
 
 def instrucciones_dino(record):
@@ -695,9 +620,7 @@ def instrucciones_dino(record):
     esperar_boton(boton_saltar)
 
 
-
-
-
+# Los pajaros aparecen solo despues de cierto puntaje; antes hay cactus.
 def nuevo_obstaculo(puntos):
     if puntos >= DINO_PAJARO_DESDE and random.randint(1, 100) <= DINO_PROB_PAJARO:
         return [80.0, PAJARO_ANCHO, PAJARO_BAJO, PAJARO_ALTO, PAJARO_PUNTOS,
@@ -706,13 +629,9 @@ def nuevo_obstaculo(puntos):
     return [80.0, ancho, 0, alto, valor, False, False]
 
 
-
-
-
 def jugar_dino():
     record = leer_record(ARCHIVO_RECORD_DINO)
     instrucciones_dino(record)
-
 
 
     altura = 0.0          # pixeles del dino sobre el suelo
@@ -727,14 +646,13 @@ def jugar_dino():
     choco = False
 
 
-
     while not choco:
         inicio = ticks_ms()
         cuadro += 1
+        # Se leen los mismos botones de Simon y Viborita (GP2 y GP7).
         saltar = boton_saltar.value() == 0
         agachar = boton_agachar.value() == 0
         en_suelo = altura <= 0 and vy <= 0
-
 
 
         # Salto: solo desde el suelo y si no esta agachado.
@@ -745,7 +663,6 @@ def jugar_dino():
             fin_tono = cuadro + 2
         if cuadro >= fin_tono:
             silencio()
-
 
 
         # Fisica: sube, se frena y cae. Agacharse en el aire = cae mas rapido.
@@ -760,13 +677,11 @@ def jugar_dino():
         leds[3].value(1 if agachado else 0)        # LED blanco: agachado
 
 
-
         # Mueve los obstaculos y saca los que ya salieron de la pantalla.
         for o in obstaculos:
             o[0] -= velocidad
         if obstaculos and obstaculos[0][0] + obstaculos[0][1] < -2:
             obstaculos.pop(0)
-
 
 
         # Crea uno nuevo. La separacion se mide en cuadros para que siempre
@@ -777,13 +692,11 @@ def jugar_dino():
             falta = velocidad * random.randint(DINO_HUECO_MIN, DINO_HUECO_MAX)
 
 
-
         # Tamano del dino segun si esta agachado.
         ancho = DINO_ANCHO_AGACHADO if agachado else DINO_ANCHO
         alto = DINO_ALTO_AGACHADO if agachado else DINO_ALTO
         d_bajo = altura
         d_alto = altura + alto
-
 
 
         # Puntos, aceleracion y choques (con 2 px de margen para ser justos).
@@ -792,6 +705,7 @@ def jugar_dino():
             if not o[5] and x + o[1] < DINO_X:     # ya lo paso: suma puntos
                 o[5] = True
                 puntos += o[4]
+                # Actualiza la puntuacion en vivo al superar un obstaculo.
                 web.update_score(puntos)
                 velocidad = min(DINO_VEL_MAX, velocidad + DINO_ACELERA)
                 tono(1175)
@@ -799,7 +713,6 @@ def jugar_dino():
             if (x < DINO_X + ancho - 2 and x + o[1] > DINO_X + 2
                     and d_bajo < o[3] - 1 and d_alto > o[2] + 1):
                 choco = True
-
 
 
         # Dibuja todo el cuadro.
@@ -821,11 +734,9 @@ def jugar_dino():
         mostrar()
 
 
-
         # Mantiene la misma velocidad de cuadros.
         resto = DINO_CUADRO_MS - ticks_diff(ticks_ms(), inicio)
         sleep_ms(max(0, resto))
-
 
 
     apagar_leds()
@@ -837,42 +748,19 @@ def jugar_dino():
         guardar_record(puntos, ARCHIVO_RECORD_DINO)
         print('Nuevo record!')
     print('Dino -> puntos: %d | record: %d' % (puntos, mejor))
+    # Registra el resultado final y actualiza las estadisticas persistentes.
     web.finish('Dino', puntos)
     sleep_ms(2500)
 
 
-
 # ---------------------- MENU (POTENCIOMETRO + BOTON) ---------------
-def mostrar_records():
-    """Muestra el record de cada juego hasta que se pulse ENTER."""
-    tft.fill(NEGRO)
-    tft.text('RECORDS', 0, 4, CIAN)
-    tft.text('Simon', 0, 28, BLANCO)
-    tft.text(texto_progreso(leer_record(ARCHIVO_RECORD)), 8, 40, AMARILLO)
-    tft.text('Viborita', 0, 60, BLANCO)
-    tft.text('%d manz' % leer_record(ARCHIVO_RECORD_VIBORITA), 8, 72, AMARILLO)
-    tft.text('Dino', 0, 92, BLANCO)
-    tft.text('%d pts' % leer_record(ARCHIVO_RECORD_DINO), 8, 104, AMARILLO)
-    tft.text('B%d: menu' % (BOTON_ENTER + 1), 0, 144, GRIS)
-    mostrar()
-    reiniciar_enter()
-    while not enter_presionado():
-        sleep_ms(5)
-
-
-
-
-
-# Cada opcion es (nombre, funcion). Si la funcion es None, aun no esta lista.
+# Cada opcion tiene el nombre del juego y la funcion que lo ejecuta.
+# Solo hay 3 opciones; los records se consultan desde el navegador.
 JUEGOS = [
     ('Simon', jugar_simon),
     ('Viborita', jugar_viborita),
     ('Dino', jugar_dino),
-    ('Records', mostrar_records),
 ]
-
-
-
 
 
 def leer_potenciometro():
@@ -888,17 +776,16 @@ def leer_potenciometro():
 def seleccion(valor, actual):
     """Convierte la lectura del potenciometro en una opcion del menu.
     Usa un margen para que no cambie de opcion por ruido en el borde."""
+    # Divide el rango del ADC en 3 zonas (una por juego).
     n = len(JUEGOS)
     zona = 65536 // n
     nueva = min(valor // zona, n - 1)
     if actual is None:
         return nueva
+    # Histeresis: conserva la seleccion si el valor esta cerca del limite.
     if actual * zona - MARGEN_POT <= valor < (actual + 1) * zona + MARGEN_POT:
         return actual
     return nueva
-
-
-
 
 
 def reiniciar_enter():
@@ -906,6 +793,7 @@ def reiniciar_enter():
     global enter_crudo, enter_cambio, enter_armado
     enter_crudo = botones[BOTON_ENTER].value()
     enter_cambio = ticks_ms()
+    # Solo se arma ENTER si esta suelto; evita iniciar otra partida por accidente.
     enter_armado = enter_crudo == 1
 
 
@@ -919,6 +807,7 @@ def enter_presionado():
         enter_cambio = ahora
         if DEBUG_MENU:
             print('GP2 cambio:', valor)
+    # El estado debe durar 15 ms para considerarse una pulsacion real.
     if ticks_diff(ahora, enter_cambio) < 15:
         return False
     if valor == 1:
@@ -939,16 +828,17 @@ def dibujar_menu(sel):
     tft.fill(NEGRO)
     tft.text('ARCADE', 0, 8, CIAN)
     for i, (nombre, funcion) in enumerate(JUEGOS):
-        disponible = funcion is not None
+        # La opcion seleccionada se distingue por el color y la flecha.
         if i == sel:
-            color = VERDE if disponible else AMARILLO
+            color = VERDE
             marca = '>'
         else:
-            color = BLANCO if disponible else GRIS
+            color = BLANCO
             marca = ' '
         tft.text(marca + nombre, 0, 32 + i * 16, color)
     tft.text('Pot: elige', 0, 100, GRIS)
     tft.text('B%d: entrar' % (BOTON_ENTER + 1), 0, 114, AMARILLO)
+    # Se divide la IP en dos renglones porque la TFT solo tiene 80 px de ancho.
     if web.ip:
         partes = web.ip.split('.')
         tft.text('.'.join(partes[:2]) + '.', 0, 136, CIAN)
@@ -956,9 +846,6 @@ def dibujar_menu(sel):
     else:
         tft.text('Sin WiFi', 0, 140, GRIS)
     mostrar()
-
-
-
 
 
 def elegir_juego():
@@ -970,9 +857,11 @@ def elegir_juego():
     muestras = []
     ultima_impresion = ticks_ms()
     while True:
+        # Tomamos una muestra por vuelta para poder revisar ENTER entre lecturas.
         muestras.append(pot.read_u16())
         if len(muestras) == 15:
             muestras.sort()
+            # La muestra central es la mediana; descarta picos aislados del ADC.
             valor = muestras[7]
             muestras = []
             nueva = seleccion(valor, actual)
@@ -984,6 +873,7 @@ def elegir_juego():
                 print('ADC:', valor, '| Juego:', JUEGOS[actual][0],
                       '| GP2:', botones[BOTON_ENTER].value())
                 ultima_impresion = ahora
+        # Si el Wi-Fi se conecta o cambia su IP, se vuelve a dibujar el menu.
         if web.ip != ultima_ip:
             ultima_ip = web.ip
             dibujar_menu(actual)
@@ -1001,27 +891,17 @@ def prueba_inicial():
     silencio()
 
 
-
-
-
 def menu():
+    # La animacion inicial permite verificar los cuatro LEDs y el buzzer.
     prueba_inicial()
     while True:
         web.set_screen('Menu')
         indice = elegir_juego()
         nombre, funcion = JUEGOS[indice]
-        if funcion is None:
-            pantalla('Muy pronto', nombre)
-            sleep_ms(1500)
-        else:
-            if nombre == 'Records':
-                web.set_screen('Records')
-            else:
-                web.start_game(nombre)
-            funcion()
-
-
-
+        # Avisamos a la pagina que comienza una partida y reiniciamos sus puntos.
+        web.start_game(nombre)
+        # La funcion del juego termina al perder o ganar; despues volvemos al menu.
+        funcion()
 
 
 # Los archivos originales de record siguen siendo la fuente de las marcas.
@@ -1030,6 +910,7 @@ web = ArcadeWeb({'Simon': leer_record(ARCHIVO_RECORD),
                  'Dino': leer_record(ARCHIVO_RECORD_DINO)},
                 WIFI_SSID, WIFI_PASSWORD)
 
+# Si detenemos el programa, finally cierra las conexiones y apaga las salidas.
 try:
     menu()
 finally:
@@ -1037,4 +918,4 @@ finally:
     apagar_leds()
     silencio()
 
- 
+
