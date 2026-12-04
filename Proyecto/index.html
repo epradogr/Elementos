@@ -2,9 +2,11 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<!-- Ajusta la pagina al ancho del celular o computadora. -->
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mini Arcade | Récords</title>
 <style>
+/* ---------------------- DISENO DE LA PAGINA ---------------------- */
 * { box-sizing: border-box; }
 body {
     font-family: Arial, sans-serif;
@@ -21,6 +23,7 @@ main {
     border-radius: 18px;
 }
 h1 { margin: 0 0 20px; color: #62e6f0; }
+/* Las cajas se acomodan en tres columnas del mismo ancho. */
 .summary, .games {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -34,6 +37,7 @@ h1 { margin: 0 0 20px; color: #62e6f0; }
 }
 .label, dt, .unit { color: #a8b4c9; font-size: 13px; }
 .big { font-size: 22px; font-weight: bold; margin-top: 8px; overflow-wrap: anywhere; }
+/* Cada juego tiene un color para distinguir su record. */
 .game { --accent: #ffd36c; border-top: 3px solid var(--accent); }
 .game:nth-child(2) { --accent: #6ce6a3; }
 .game:nth-child(3) { --accent: #83b7ff; }
@@ -47,6 +51,7 @@ dd { margin: 0; font-weight: bold; text-align: right; }
 .live:not(:empty) { margin-top: 10px; }
 button { padding: 12px 18px; border: 0; border-radius: 10px; background: #1b9aaa; color: white; font-weight: bold; cursor: pointer; }
 button:disabled { opacity: .5; }
+/* En celulares, las cajas de los juegos se acomodan una debajo de otra. */
 @media (max-width: 680px) {
     main { padding: 16px; }
     .games { grid-template-columns: 1fr; }
@@ -58,21 +63,99 @@ button:disabled { opacity: .5; }
 <body>
 <main>
     <h1>Tabla de récords</h1>
+    <!-- Resumen: partidas totales, estado actual y direccion IP. -->
     <section class="summary" aria-label="Resumen">
         <div class="panel"><div class="label">Partidas completadas</div><div class="big" id="total">—</div></div>
         <div class="panel"><div class="label">Estado de la arcade</div><div class="big" id="screen">—</div></div>
         <div class="panel"><div class="label">Dirección IP</div><div class="big" id="ip">—</div></div>
     </section>
+    <!-- JavaScript crea una caja por cada juego dentro de esta seccion. -->
     <section class="games" id="games" aria-label="Récords por juego"></section>
     <button id="refresh" type="button">Actualizar</button>
 </main>
 <script>
-const games=[['Simon','Simón dice','Niveles superados'],['Viborita','Viborita','Manzanas'],['Dino','Dino','Puntos']];
-const el=id=>document.getElementById(id);const fmt=v=>v===null||v===undefined?'—':String(v);
-for(const [key,name,unit] of games){const card=document.createElement('article');card.className='game';card.id='card-'+key;card.innerHTML=`<h2>${name}</h2><div class="record" id="best-${key}">—</div><div class="unit">${unit}</div><dl><div><dt>Partidas</dt><dd id="n-${key}">—</dd></div><div><dt>Última partida</dt><dd id="last-${key}">—</dd></div><div><dt>Promedio</dt><dd id="avg-${key}">—</dd></div></dl><div class="live" id="live-${key}"></div>`;el('games').appendChild(card)}
-function update(data){el('total').textContent=data.partidas_totales;el('screen').textContent=data.pantalla;el('ip').textContent=data.ip||location.hostname;for(const [key] of games){const g=data.juegos[key];el('best-'+key).textContent=fmt(g.record);el('n-'+key).textContent=fmt(g.intentos);el('last-'+key).textContent=fmt(g.ultimo);el('avg-'+key).textContent=fmt(g.promedio);const active=data.juego_activo===key;el('card-'+key).classList.toggle('active',active);el('live-'+key).textContent=active?'En juego · '+fmt(data.puntos_actuales):key==='Simon'&&g.record>0?'Etapa '+(Math.floor((g.record-1)/7)+1)+' · nivel '+((g.record-1)%7+1):''}if(!data.guardado)console.warn('No se pudieron guardar las estadísticas.')}
-let busy=false;async function refresh(){if(busy)return;busy=true;el('refresh').disabled=true;const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),4500);try{const r=await fetch('/api/status',{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error(r.status);update(await r.json())}catch(e){console.debug('No se pudo actualizar',e)}finally{clearTimeout(timeout);busy=false;el('refresh').disabled=false}}
-el('refresh').addEventListener('click',refresh);refresh();setInterval(refresh,2000);
+// ---------------------- CONFIGURACION -----------------------------
+// Cada juego tiene su clave en el JSON, su nombre visible y su unidad.
+const games = [
+    ['Simon', 'Simón dice', 'Niveles superados'],
+    ['Viborita', 'Viborita', 'Manzanas'],
+    ['Dino', 'Dino', 'Puntos']
+];
+
+// Busca un elemento por ID. Si no hay dato, se muestra un guion.
+const el = id => document.getElementById(id);
+const fmt = v => v === null || v === undefined ? '—' : String(v);
+
+// ---------------------- CAJAS DE LOS JUEGOS ------------------------
+// Se crea la misma estructura para cada juego, con IDs distintos.
+for (const [key, name, unit] of games) {
+    const card = document.createElement('article');
+    card.className = 'game';
+    card.id = 'card-' + key;
+    card.innerHTML = `<h2>${name}</h2><div class="record" id="best-${key}">—</div><div class="unit">${unit}</div><dl><div><dt>Partidas</dt><dd id="n-${key}">—</dd></div><div><dt>Última partida</dt><dd id="last-${key}">—</dd></div><div><dt>Promedio</dt><dd id="avg-${key}">—</dd></div></dl><div class="live" id="live-${key}"></div>`;
+    el('games').appendChild(card);
+}
+
+// ---------------------- ACTUALIZACION DE DATOS ---------------------
+// Recibe el JSON de la Pico y modifica solo el contenido de las cajas.
+function update(data) {
+    el('total').textContent = data.partidas_totales;
+    el('screen').textContent = data.pantalla;
+    el('ip').textContent = data.ip || location.hostname;
+
+    for (const [key] of games) {
+        const g = data.juegos[key];
+        el('best-' + key).textContent = fmt(g.record);
+        el('n-' + key).textContent = fmt(g.intentos);
+        el('last-' + key).textContent = fmt(g.ultimo);
+        el('avg-' + key).textContent = fmt(g.promedio);
+
+        // Resalta el juego activo y muestra su puntuacion en vivo.
+        const active = data.juego_activo === key;
+        el('card-' + key).classList.toggle('active', active);
+        // En Simon, 7 niveles forman una etapa; se convierte el record a etapa y nivel.
+        el('live-' + key).textContent = active
+            ? 'En juego · ' + fmt(data.puntos_actuales)
+            : key === 'Simon' && g.record > 0
+                ? 'Etapa ' + (Math.floor((g.record - 1) / 7) + 1)
+                    + ' · nivel ' + ((g.record - 1) % 7 + 1)
+                : '';
+    }
+    // Los errores se muestran solo en la consola del navegador, no en la pagina.
+    if (!data.guardado) console.warn('No se pudieron guardar las estadísticas.');
+}
+
+// ---------------------- PETICIONES HTTP ----------------------------
+// busy evita mandar otra peticion si la anterior sigue en proceso.
+let busy = false;
+async function refresh() {
+    if (busy) return;
+    busy = true;
+    el('refresh').disabled = true;
+
+    // Si la Pico tarda demasiado, cancelamos la peticion a los 4.5 segundos.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4500);
+    try {
+        // fetch pide los datos al servidor HTTP, sin recargar toda la pagina.
+        const r = await fetch('/api/status', {cache: 'no-store', signal: controller.signal});
+        if (!r.ok) throw Error(r.status);
+        update(await r.json());
+    } catch (e) {
+        // Si no hay respuesta, conservamos los ultimos datos mostrados.
+        console.debug('No se pudo actualizar', e);
+    } finally {
+        // Se libera el boton y se permite hacer una nueva peticion.
+        clearTimeout(timeout);
+        busy = false;
+        el('refresh').disabled = false;
+    }
+}
+
+// Actualizacion manual, al abrir la pagina y automaticamente cada 2 segundos.
+el('refresh').addEventListener('click', refresh);
+refresh();
+setInterval(refresh, 2000);
 </script>
 </body>
 </html>
